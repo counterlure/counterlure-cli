@@ -201,6 +201,16 @@ The server answers with a level only, `strong` or `possible`, and the source typ
 
 Screening only covers corroborated material. A face reported once, by one person, will not match. That is deliberate: a single report is an allegation, and the watchlist is not a tool for checking up on a name someone gave you once.
 
+## Face fingerprints for AI assistants (anyone, offline)
+
+```bash
+counterlure fingerprint photo.jpg            # every face, as JSON: { model, faceprints: [{ face, box, vector }] }
+counterlure fingerprint photo.jpg --face 2   # only the second-largest face
+counterlure fingerprint photo.jpg --token    # send that one fingerprint, print a 30-minute one-time code
+```
+
+This is for the Counterlure Agent Exchange (`check_contact` on `https://mcp.counterlure.com/mcp`, or the `counterlure-mcp` package). Without `--token` nothing goes over the network: the face is found and measured on this machine, and the 128 numbers are printed for an assistant to send. With `--token`, the fingerprint goes over the usual route (the onion service by default), never the photo. You get back a code that an assistant can pass instead of the numbers. No account is needed.
+
 ## Messages to the team (members)
 
 ```bash

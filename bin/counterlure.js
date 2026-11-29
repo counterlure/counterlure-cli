@@ -22,6 +22,7 @@ import { DEFAULT_BITS, MAX_BITS } from '../lib/pow.js';
 import { faceCrop } from '../lib/crop.js';
 import { SERVER_FINGERPRINT } from '../lib/server-key.js';
 import { ONION, SITE, resolveRoute } from '../lib/route.js';
+import { request } from '../lib/net.js';
 import { out, say } from '../lib/term.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
@@ -68,6 +69,12 @@ Faces
       --save-crop FILE     write the exact crop that is (or would be) sent
       --yes                skip the confirmation prompt (you still make the statement)
   withdraw RECEIPT         Withdraw a report. The stored crop and face template are destroyed.
+  fingerprint IMAGE        For AI assistants (the Agent Exchange). Prints the face fingerprints in a
+                           photo as JSON: 128 numbers per face, computed here, offline. Nothing is
+                           sent. Paste them into the assistant's check_contact call as faceprints.
+      --face N             only that face (largest is 1)
+      --token              send that one fingerprint (not the photo) and print a 30-minute one-time
+                           code instead, for assistants that take a code. Uses the network route below.
   models                   Show whether the two face models are installed and verified.
   models import PATH...    Bring in model files you downloaded yourself (files or folders).
                            Each is accepted only if it matches a pinned SHA-256.
@@ -214,6 +221,9 @@ function prompt(question, { hide = false } = {}) {
 const ask = async (q, opts) => (await prompt(q, opts) ?? '').trim();
 
 function level(m) {
+  if (m.source === 'exchange') {
+    return `${m.level === 'strong' ? 'STRONG POSSIBLE MATCH' : 'possible match'} with a face independently reported by ${m.reporters} sources through the Agent Exchange and confirmed by a Counterlure reviewer`;
+  }
   if (m.source === 'org-campaign') {
     return `${m.level === 'strong' ? 'STRONG MATCH' : 'possible match'} with ACTIVE CAMPAIGN TARGETING YOUR ORGANIZATION (${m.caseRef}, ${m.reporters} distinct staff reports) — please report this contact to your security team`;
   }
@@ -325,6 +335,50 @@ async function check(s, files, net, server, json) {
   out(any
     ? '\nA match is a lead, not an identification. Faces resemble each other. Corroborate through other\nmeans before acting, and never harass or publish anyone on the strength of this result.\nIf you have something new on this person, file it: counterlure report IMAGE --name ...'
     : '\nNo match is not a clearance: only faces already reported can match.');
+}
+
+// The Agent Exchange takes face fingerprints, never photos. Offline unless a code is asked for.
+async function fingerprintCmd(file, o, routeFor) {
+  const net = o.token ? { proxy: (await routeFor()).proxy } : {};
+  if (o.token) await models(net);
+  else {
+    await ensureModels(dirs.models, {
+      log: say,
+      consent: async (missing) => {
+        say(missingModelsText(missing, dirs.models));
+        say('  Fetch them with: counterlure models --download');
+        return false;
+      },
+    });
+  }
+  const { faces, skipped } = await facesIn(file);
+  if (!faces.length) throw new Error('No face found. Use a clearer, front-facing photo.');
+  let picked = faces.map((f, i) => ({ face: i + 1, box: f.box, vector: f.embedding.map((x) => Math.round(x * 1e6) / 1e6) }));
+  if (o.face !== undefined) {
+    const n = Number(o.face);
+    if (!Number.isInteger(n) || n < 1 || n > faces.length) throw new Error(`--face must be 1 to ${faces.length} for this photo.`);
+    picked = [picked[n - 1]];
+  }
+  if (!o.token) {
+    out(JSON.stringify({ model: MODEL_VERSION, ...(skipped ? { skipped } : {}), faceprints: picked }, null, o.json ? 0 : 2));
+    if (!o.json && picked.length > 1) say(`${picked.length} faces. Pick one with --face N (largest is 1).`);
+    return;
+  }
+  if (picked.length > 1) throw new Error(`${picked.length} faces in this photo. Choose one with --face N (largest is 1).`);
+  const { server } = await routeFor();
+  const r = await request(`${server.replace(/[/]$/, '')}/api/agents/fp`, {
+    method: 'POST',
+    body: JSON.stringify({ vector: picked[0].vector, model: MODEL_VERSION }),
+    headers: { 'content-type': 'application/json' },
+    proxy: net.proxy,
+    maxBytes: 16 * 1024,
+  });
+  let data = {};
+  try { data = JSON.parse(r.body.toString('utf8')); } catch {}
+  if (r.status !== 200 || typeof data.fp_token !== 'string') throw new Error(data.error || `The server refused the fingerprint (HTTP ${r.status}).`);
+  if (o.json) return out(JSON.stringify({ fp_token: data.fp_token, expires_in_seconds: data.expires_in_seconds, model: data.model }));
+  out(data.fp_token);
+  say(`One-time code, valid ${Math.round((data.expires_in_seconds || 1800) / 60)} minutes. It holds the fingerprint only.`);
 }
 
 async function report(file, o, s, net, route) {
@@ -980,7 +1034,7 @@ async function main() {
       name: { type: 'string' }, context: { type: 'string' }, handle: { type: 'string' }, face: { type: 'string' },
       anon: { type: 'boolean' }, yes: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'save-crop': { type: 'string' },
       subject: { type: 'string', short: 's' }, chain: { type: 'string' }, plan: { type: 'string' }, resume: { type: 'boolean' }, all: { type: 'boolean' },
-      replace: { type: 'boolean' }, withdraw: { type: 'boolean' }, 'fetch-models': { type: 'boolean' }, download: { type: 'boolean' },
+      replace: { type: 'boolean' }, withdraw: { type: 'boolean' }, 'fetch-models': { type: 'boolean' }, download: { type: 'boolean' }, token: { type: 'boolean' },
     },
   });
   const [cmd, ...rest] = positionals;
@@ -1022,6 +1076,20 @@ async function main() {
       process.exitCode = 1;
     } else out(`Both models verified in ${dirs.models}`);
     return;
+  }
+
+  if (cmd === 'fingerprint') {
+    if (rest.length !== 1) throw new Error('Usage: counterlure fingerprint IMAGE [--face N] [--token] [--json]');
+    let route;
+    const routeFor = async () => {
+      if (!route) {
+        route = await resolveRoute(o);
+        if (route.custom || !route.onion) say(`note: ${route.label}`);
+        modelPolicy.route = route.label;
+      }
+      return route;
+    };
+    return fingerprintCmd(rest[0], o, routeFor);
   }
 
   // Everything below talks to the network. Nothing is sent until the route is settled.
