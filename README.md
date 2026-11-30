@@ -35,6 +35,9 @@ Face detection (YuNet) and face templating (SFace) run locally on open models fr
 | `withdraw` | the receipt | anything else | nothing: the crop and template are destroyed |
 | `signup` | the username you pick, authenticator codes, the transaction ID of your payment | email, phone, name, card details | the username, the authenticator secret and the payment record (encrypted) |
 | `send` / `inbox` | your message / your session | anything else | the conversation, encrypted at rest |
+| `fingerprint` | nothing: it runs offline and prints the template | | nothing |
+| `fingerprint --token` | one 128-number SFace template, inside the same encrypted, padded envelope | the photo, file names, EXIF | the template and a hash of the token, deleted after 30 minutes or first use |
+| `inspect` | nothing: it reads the folder and runs nothing | the folder's files and names | nothing |
 | `org enroll` / `org check` / `org report` | enrollment code or anonymous device token; 128-number SFace template only | employee name, email, photo, EXIF, IP | anonymous device token hash; embedding isolated to org namespace until 3+ distinct staff match |
 
 Every request is OpenPGP-encrypted to a server key compiled into the tool and padded to a fixed size: 16 KB for control traffic, 224 KB for every report regardless of the photo. Anyone on the path (a Tor relay, or on `--direct` Cloudflare's edge and your ISP) sees that a client talked to the service and when, but not what was asked or answered, and not whether a check was a hit.
@@ -44,11 +47,13 @@ Every request is OpenPGP-encrypted to a server key compiled into the tool and pa
 Node.js 22 or later.
 
 ```bash
-git clone --branch v0.4.5 --depth 1 https://github.com/counterlure/counterlure-cli.git
+git clone --branch v0.6.1 --depth 1 https://github.com/counterlure/counterlure-cli.git
 cd counterlure-cli
 npm ci
 npm link
 ```
+
+Or from npm: `npm i -g counterlure-cli@0.6.1`. The git route lets you check the tag and the code before anything runs; npm is quicker.
 
 You also need the two open face models (39 MB) from OpenCV. The tool never downloads them without asking: you can fetch them yourself first, from OpenCV's own repository, and hand them over with `counterlure models import`. See [Getting the face models](#getting-the-face-models) below.
 

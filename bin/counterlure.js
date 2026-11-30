@@ -16,13 +16,12 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { MODEL_VERSION, faceprints } from '../lib/faceprint.js';
-import { ensureModels, importModels, modelStatus, missingModelsText, findLocalModels } from '../lib/models.js';
+import { ensureModels, importModels, modelStatus, missingModelsText, findLocalModels, renameRetry } from '../lib/models.js';
 import { REPORT_PAD, Refused, call, serverFingerprint } from '../lib/proto.js';
 import { DEFAULT_BITS, MAX_BITS } from '../lib/pow.js';
 import { faceCrop } from '../lib/crop.js';
 import { SERVER_FINGERPRINT } from '../lib/server-key.js';
 import { ONION, SITE, resolveRoute } from '../lib/route.js';
-import { request } from '../lib/net.js';
 import { out, say } from '../lib/term.js';
 import { inspectDir, renderInspect } from '../lib/inspect.js';
 
@@ -142,7 +141,7 @@ function writePrivate(file, data) {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tmp, JSON.stringify({ ...data, key: trustedKey }), { mode: 0o600, flag: 'wx' });
-    fs.renameSync(tmp, file);
+    renameRetry(tmp, file);
   } finally {
     fs.rmSync(tmp, { force: true });
   }
@@ -181,7 +180,16 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 // One reader for every prompt, so text typed or piped ahead (several answers at once, a pasted
 // message) is kept for the next prompt instead of lost. On a terminal, input is read raw, so hide
 // can keep a code off the screen. Resolves null at end of input.
-let pending = '', stdinEnded = false;
+let pending = '', stdinEnded = false, rawGuarded = false;
+// Puts the terminal back (echo on) if the process ends mid-prompt: on exit, or on SIGTERM/SIGHUP,
+// which would otherwise kill it without running exit handlers.
+function guardRawMode() {
+  if (rawGuarded) return;
+  rawGuarded = true;
+  const restore = () => { try { if (process.stdin.isRaw) process.stdin.setRawMode(false); } catch { /* not a TTY any more */ } };
+  process.once('exit', restore);
+  for (const [sig, n] of [['SIGTERM', 15], ['SIGHUP', 1]]) process.once(sig, () => { restore(); process.exit(128 + n); });
+}
 function prompt(question, { hide = false } = {}) {
   const stdin = process.stdin, tty = Boolean(stdin.isTTY);
   if (question) process.stderr.write(question);
@@ -217,7 +225,7 @@ function prompt(question, { hide = false } = {}) {
     const onEnd = () => { stdinEnded = true; finish(null, line || null); };
     if (feed()) return;
     if (stdinEnded) return finish(null, line || null);
-    if (tty) stdin.setRawMode(true);
+    if (tty) { guardRawMode(); stdin.setRawMode(true); }
     stdin.setEncoding('utf8');
     stdin.on('data', onData);
     stdin.once('end', onEnd);
@@ -373,16 +381,10 @@ async function fingerprintCmd(file, o, routeFor) {
   }
   if (picked.length > 1) throw new Error(`${picked.length} faces in this photo. Choose one with --face N (largest is 1).`);
   const { server } = await routeFor();
-  const r = await request(`${server.replace(/[/]$/, '')}/api/agents/fp`, {
-    method: 'POST',
-    body: JSON.stringify({ vector: picked[0].vector, model: MODEL_VERSION }),
-    headers: { 'content-type': 'application/json' },
-    proxy: net.proxy,
-    maxBytes: 16 * 1024,
-  });
-  let data = {};
-  try { data = JSON.parse(r.body.toString('utf8')); } catch {}
-  if (r.status !== 200 || typeof data.fp_token !== 'string') throw new Error(data.error || `The server refused the fingerprint (HTTP ${r.status}).`);
+  // Same envelope as every other command: OpenPGP-encrypted to the pinned key, padded to 16 KB, and the
+  // reply is signed, so the vector and the token are never readable on the path (Tor relay or CDN edge).
+  const data = await call(server, 'agent_fp', { vector: picked[0].vector, model: MODEL_VERSION }, net);
+  if (typeof data.fp_token !== 'string') throw new Error('The server did not return a fingerprint token.');
   if (o.json) return out(JSON.stringify({ fp_token: data.fp_token, expires_in_seconds: data.expires_in_seconds, model: data.model }));
   out(data.fp_token);
   say(`One-time code, valid ${Math.round((data.expires_in_seconds || 1800) / 60)} minutes. It holds the fingerprint only.`);

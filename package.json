@@ -1,13 +1,27 @@
 {
   "name": "counterlure-cli",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Screen photos against the Counterlure face watchlist and file reports from a terminal. Faces are detected locally; traffic is OpenPGP-encrypted to a pinned key.",
   "type": "module",
   "license": "Apache-2.0",
-  "bin": { "counterlure": "bin/counterlure.js" },
-  "files": ["bin", "lib", "README.md", "SECURITY.md", "LICENSE", "NOTICE"],
-  "engines": { "node": ">=22" },
-  "scripts": { "test": "node --test" },
+  "bin": {
+    "counterlure": "bin/counterlure.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "README.md",
+    "SECURITY.md",
+    "ENTERPRISE.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
   "dependencies": {
     "onnxruntime-node": "1.31.1",
     "openpgp": "6.3.3",
