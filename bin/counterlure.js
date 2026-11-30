@@ -24,6 +24,7 @@ import { SERVER_FINGERPRINT } from '../lib/server-key.js';
 import { ONION, SITE, resolveRoute } from '../lib/route.js';
 import { request } from '../lib/net.js';
 import { out, say } from '../lib/term.js';
+import { inspectDir, renderInspect } from '../lib/inspect.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 const CONTEXTS = ['dating-app', 'social-media', 'event-or-conference', 'work-or-business', 'introduced', 'other'];
@@ -40,6 +41,12 @@ const HELP = `counterlure ${VERSION}
 Query and contribute to the Counterlure watchlist of faces tied to suspected approach operations
 against people in tech. Traffic goes to Counterlure's onion service over Tor, and every request is
 OpenPGP-encrypted to a pinned key and padded to a fixed size.
+
+Repositories (offline, nothing is sent or executed)
+  inspect [DIR]            Read a repo you were sent (a take-home, a "fix this bug" invite) before you
+                           open, install or build it. Flags folder-open tasks, install hooks, dev
+                           container commands, git hooks, typosquats, hidden URLs, remote eval and
+                           "turn off your antivirus" instructions. Exit 0 clean, 1 review, 2 do not run.
 
 Account
   signup [--user NAME]     Open an account: pick a username, link an authenticator app, pay in
@@ -1040,6 +1047,15 @@ async function main() {
   const [cmd, ...rest] = positionals;
   if (o.version) return out(VERSION);
   if (o.help || !cmd) return process.stdout.write(HELP);
+
+  if (cmd === 'inspect') {
+    const dir = rest[0] || '.';
+    const r = inspectDir(dir);
+    if (o.json) process.stdout.write(JSON.stringify(r, null, 2) + '\n');
+    else out(renderInspect(r));
+    process.exitCode = r.verdict === 'do_not_run' ? 2 : r.verdict === 'review_first' ? 1 : 0;
+    return;
+  }
 
   if (cmd === 'key') {
     out([

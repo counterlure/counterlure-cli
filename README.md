@@ -211,6 +211,19 @@ counterlure fingerprint photo.jpg --token    # send that one fingerprint, print 
 
 This is for the Counterlure Agent Exchange (`check_contact` on `https://mcp.counterlure.com/mcp`, or the `counterlure-mcp` package). Without `--token` nothing goes over the network: the face is found and measured on this machine, and the 128 numbers are printed for an assistant to send. With `--token`, the fingerprint goes over the usual route (the onion service by default), never the photo. You get back a code that an assistant can pass instead of the numbers. No account is needed.
 
+## Inspecting a repo before you run it (anyone, offline)
+
+```bash
+counterlure inspect ./take-home          # readable report
+counterlure inspect ./take-home --json   # { verdict, findings: [{ severity, indicator, file, detail }] }
+```
+
+For the "Contagious Interview" pattern: a recruiter or a new contact sends a take-home or a "quick bug fix" repo that runs code the moment you open it in your editor or run `npm install`. `inspect` reads the files and flags what would run, without running anything, following symlinks or sending a byte. It works on a fresh clone or an unzipped archive, including private repos that can't go to an online scanner.
+
+It looks for VS Code and Cursor folder-open tasks and `task.allowAutomaticTasks`, `preLaunchTask`, npm lifecycle hooks (in every workspace's `package.json`) and the files they run, git and tarball dependencies, names one letter away from popular packages, `.npmrc` registry and shell overrides, `yarnPath`, dev container commands (`initializeCommand` runs on your machine, not in the container), Makefiles that download or eval, `setup.py` and in-repo Python build backends, `build.rs`, `.envrc`, submodules, hook managers, already-installed `.git/hooks` and `core.hooksPath`/`fsmonitor`, code that writes into `.git/hooks`, decode-then-`eval`, fetch-then-`new Function`, base64 strings that hide URLs, symlinks pointing outside the repo, bundled binaries, and instructions to turn off antivirus, Defender or Gatekeeper.
+
+Exit code `0` means no known traps, `1` review first, `2` do not run. No known traps is not proof of safety: still open unfamiliar code in a container or VM.
+
 ## Messages to the team (members)
 
 ```bash
