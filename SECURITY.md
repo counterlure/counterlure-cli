@@ -14,7 +14,7 @@ In scope:
 * account signup and payment through the tool, and member messages
 * the routing in `lib/route.js` and `lib/net.js`: Tor discovery, onion only over SOCKS, no silent fallback
 
-Of particular interest: anything that lets a request or reply be read or altered in transit, lets unattributed reports count as more than one source, lets a report or check leak match information, lets source-photo metadata or other faces reach the server, reveals a user's network address beyond what the README states (on the default onion route, that is nothing), lets one account read or write another's messages, or opens an account without a matching payment.
+Of particular interest: anything that lets a request or reply be read or altered in transit, lets unattributed reports count as more than one source, lets a report or check leak match information, lets source-photo metadata or other faces reach the server, reveals a user's network address beyond what the README states (on the default onion route, that is nothing), lets one account read or write another's messages, or opens an account without a matching payment, or makes `inspect` execute, write to disk, follow a symlink, leave GitHub on a redirect, or print an environment value from a repo it reads.
 
 Out of scope: other members' accounts, automated scanning of the website, volumetric testing, and attempts to get around Cloudflare's protections. Test protocol issues against your own server instead (see "Testing against your own server" in the README).
 

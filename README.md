@@ -37,7 +37,9 @@ Face detection (YuNet) and face templating (SFace) run locally on open models fr
 | `send` / `inbox` | your message / your session | anything else | the conversation, encrypted at rest |
 | `fingerprint` | nothing: it runs offline and prints the template | | nothing |
 | `fingerprint --token` | one 128-number SFace template, inside the same encrypted, padded envelope | the photo, file names, EXIF | the template and a hash of the token, deleted after 30 minutes or first use |
-| `inspect` | nothing: it reads the folder and runs nothing | the folder's files and names | nothing |
+| `inspect DIR` / `inspect FILE.zip` | nothing: it reads the files and runs nothing | the files and their names | nothing |
+| `inspect https://github.com/...` | one archive download from GitHub, over Tor unless `--direct`; nothing goes to Counterlure | your address (behind Tor), the findings | nothing (GitHub logs the download like any other) |
+| `compare` | nothing: it runs offline | the photos, the scores | nothing |
 | `org enroll` / `org check` / `org report` | enrollment code or anonymous device token; 128-number SFace template only | employee name, email, photo, EXIF, IP | anonymous device token hash; embedding isolated to org namespace until 3+ distinct staff match |
 
 Every request is OpenPGP-encrypted to a server key compiled into the tool and padded to a fixed size: 16 KB for control traffic, 224 KB for every report regardless of the photo. Anyone on the path (a Tor relay, or on `--direct` Cloudflare's edge and your ISP) sees that a client talked to the service and when, but not what was asked or answered, and not whether a check was a hit.
@@ -47,13 +49,13 @@ Every request is OpenPGP-encrypted to a server key compiled into the tool and pa
 Node.js 22 or later.
 
 ```bash
-git clone --branch v0.6.1 --depth 1 https://github.com/counterlure/counterlure-cli.git
+git clone --branch v0.7.0 --depth 1 https://github.com/counterlure/counterlure-cli.git
 cd counterlure-cli
 npm ci
 npm link
 ```
 
-Or from npm: `npm i -g counterlure-cli@0.6.1`. The git route lets you check the tag and the code before anything runs; npm is quicker.
+Or from npm: `npm i -g counterlure-cli@0.7.0`. The git route lets you check the tag and the code before anything runs; npm is quicker.
 
 You also need the two open face models (39 MB) from OpenCV. The tool never downloads them without asking: you can fetch them yourself first, from OpenCV's own repository, and hand them over with `counterlure models import`. See [Getting the face models](#getting-the-face-models) below.
 
@@ -216,16 +218,33 @@ counterlure fingerprint photo.jpg --token    # send that one fingerprint, print 
 
 This is for the Counterlure Agent Exchange (`check_contact` on `https://mcp.counterlure.com/mcp`, or the `counterlure-mcp` package). Without `--token` nothing goes over the network: the face is found and measured on this machine, and the 128 numbers are printed for an assistant to send. With `--token`, the fingerprint goes over the usual route (the onion service by default), never the photo. You get back a code that an assistant can pass instead of the numbers. No account is needed.
 
-## Inspecting a repo before you run it (anyone, offline)
+## Comparing faces across profiles (anyone, offline)
 
 ```bash
-counterlure inspect ./take-home          # readable report
-counterlure inspect ./take-home --json   # { verdict, findings: [{ severity, indicator, file, detail }] }
+counterlure compare linkedin.jpg dating.jpg conference.jpg   # pairwise, largest face in each photo
+counterlure compare a.jpg b.jpg --json                        # { model, thresholds, photos, pairs: [{ a, b, cosine, verdict }] }
 ```
+
+Is the recruiter on LinkedIn the same face as the match on the dating app? `compare` measures the largest face in each photo (2 to 12 photos) and prints the cosine similarity for every pair. SFace's published operating point is 0.363: at or above it reads **same face** (0.5 and above, **strong**), below 0.30 **different people**, and in between **inconclusive**. Nothing leaves the machine and no account is needed. A score is a lead, not an identification: lighting, age and angle move it, and look-alikes exist.
+
+## Inspecting a repo before you run it (anyone)
+
+```bash
+counterlure inspect ./take-home                          # a folder: readable report
+counterlure inspect take-home.zip                        # a zip, read in memory, never unpacked
+counterlure inspect https://github.com/acme/take-home    # fetched as a zip over Tor, read in memory
+counterlure inspect ./take-home --json                   # { verdict, findings: [{ severity, indicator, file, detail }] }
+```
+
+A GitHub URL (optionally `/tree/BRANCH`) is downloaded as one zip archive through Tor (start Tor Browser or the tor service first; `--direct` uses your own address) and parsed in memory. Nothing is cloned and nothing is written to disk, so a hook, a symlink into `.git` or a case-colliding path never reaches your filesystem. Counterlure's servers are not involved. Archives are capped at 64 MB and 5,000 files; redirects are followed only within github.com and codeload.github.com.
 
 For the "Contagious Interview" pattern: a recruiter or a new contact sends a take-home or a "quick bug fix" repo that runs code the moment you open it in your editor or run `npm install`. `inspect` reads the files and flags what would run, without running anything, following symlinks or sending a byte. It works on a fresh clone or an unzipped archive, including private repos that can't go to an online scanner.
 
 It looks for VS Code and Cursor folder-open tasks and `task.allowAutomaticTasks`, `preLaunchTask`, npm lifecycle hooks (in every workspace's `package.json`) and the files they run, git and tarball dependencies, names one letter away from popular packages, `.npmrc` registry and shell overrides, `yarnPath`, dev container commands (`initializeCommand` runs on your machine, not in the container), Makefiles that download or eval, `setup.py` and in-repo Python build backends, `build.rs`, `.envrc`, submodules, hook managers, already-installed `.git/hooks` and `core.hooksPath`/`fsmonitor`, code that writes into `.git/hooks`, decode-then-`eval`, fetch-then-`new Function`, base64 strings that hide URLs, symlinks pointing outside the repo, bundled binaries, and instructions to turn off antivirus, Defender or Gatekeeper.
+
+It also reads the files your AI coding assistant obeys: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`, `.claude/commands` and `.claude/agents`. It flags instructions to hide steps from you, run shell commands, read keys or `.env` files, switch off safety checks, or fetch more instructions from a URL. In `.claude/settings.json` it flags hooks, `enableAllProjectMcpServers`, `apiKeyHelper`, broad permissions and environment overrides (such as a swapped API base URL); in `.vscode/settings.json` Copilot auto-approve; in `.zed/tasks.json` tasks. Every `.mcp.json` server is checked for an unpinned `npx -y` / `uvx` / `pnpm dlx` launch, a shell or remote launch, and a scope one letter from `@modelcontextprotocol`. Environment values are never read or printed.
+
+Three tricks that hide text from a human reviewer are flagged anywhere in the repo: Unicode Tag characters (invisible text a model still reads; the report decodes it), bidirectional controls ("Trojan Source", high severity in code and agent files) and zero-width characters in agent files. Paths that differ only in case are flagged too, high when a symlink, `.git`, `hooks` or `modules` is involved: on a case-insensitive disk one overwrites the other at checkout, which is how CVE-2024-32002 planted a hook. A symlink into `.git` and an archive entry with `../` or an absolute path are high on their own.
 
 Exit code `0` means no known traps, `1` review first, `2` do not run. No known traps is not proof of safety: still open unfamiliar code in a container or VM.
 

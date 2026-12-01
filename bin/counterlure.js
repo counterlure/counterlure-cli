@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { MODEL_VERSION, faceprints } from '../lib/faceprint.js';
+import { MODEL_VERSION, MATCH_THRESHOLD, STRONG_THRESHOLD, cosine, faceprints } from '../lib/faceprint.js';
 import { ensureModels, importModels, modelStatus, missingModelsText, findLocalModels, renameRetry } from '../lib/models.js';
 import { REPORT_PAD, Refused, call, serverFingerprint } from '../lib/proto.js';
 import { DEFAULT_BITS, MAX_BITS } from '../lib/pow.js';
@@ -23,7 +23,9 @@ import { faceCrop } from '../lib/crop.js';
 import { SERVER_FINGERPRINT } from '../lib/server-key.js';
 import { ONION, SITE, resolveRoute } from '../lib/route.js';
 import { out, say } from '../lib/term.js';
-import { inspectDir, renderInspect } from '../lib/inspect.js';
+import { inspectDir, inspectEntries, renderInspect } from '../lib/inspect.js';
+import { fetchGitHubZip, parseGitHub, readZip, readZipFile } from '../lib/archive.js';
+import { findTor, resolveProxy } from '../lib/net.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 const CONTEXTS = ['dating-app', 'social-media', 'event-or-conference', 'work-or-business', 'introduced', 'other'];
@@ -41,11 +43,21 @@ Query and contribute to the Counterlure watchlist of faces tied to suspected app
 against people in tech. Traffic goes to Counterlure's onion service over Tor, and every request is
 OpenPGP-encrypted to a pinned key and padded to a fixed size.
 
-Repositories (offline, nothing is sent or executed)
-  inspect [DIR]            Read a repo you were sent (a take-home, a "fix this bug" invite) before you
+Repositories (nothing is executed; nothing about you or the repo is sent to Counterlure)
+  inspect [DIR|ZIP|URL]    Read a repo you were sent (a take-home, a "fix this bug" invite) before you
                            open, install or build it. Flags folder-open tasks, install hooks, dev
-                           container commands, git hooks, typosquats, hidden URLs, remote eval and
-                           "turn off your antivirus" instructions. Exit 0 clean, 1 review, 2 do not run.
+                           container commands, git hooks, typosquats, hidden URLs, remote eval,
+                           "turn off your antivirus" instructions, poisoned agent files (CLAUDE.md,
+                           AGENTS.md, .cursorrules, .windsurfrules, .mcp.json, .claude/settings.json,
+                           .zed/tasks.json), invisible Unicode Tag text, bidi (Trojan Source) characters
+                           and case-colliding paths (CVE-2024-32002). Exit 0 clean, 1 review, 2 do not run.
+                           A github.com URL is fetched as a zip over Tor (--direct to skip Tor) and read
+                           in memory: nothing is cloned or unpacked to disk. So is a local .zip.
+
+Faces, offline
+  compare IMG IMG [IMG...] Is it the same person across profiles? Compares the largest face in each
+                           photo pairwise, on this machine. cosine >= ${MATCH_THRESHOLD} same face (>= ${STRONG_THRESHOLD}
+                           strong), < 0.30 different people, in between inconclusive. Nothing is sent.
 
 Account
   signup [--user NAME]     Open an account: pick a username, link an authenticator app, pay in
@@ -350,6 +362,45 @@ async function check(s, files, net, server, json) {
   out(any
     ? '\nA match is a lead, not an identification. Faces resemble each other. Corroborate through other\nmeans before acting, and never harass or publish anyone on the strength of this result.\nIf you have something new on this person, file it: counterlure report IMAGE --name ...'
     : '\nNo match is not a clearance: only faces already reported can match.');
+}
+
+// Same person across profiles? Largest face per photo, pairwise cosine, all offline.
+// SFace's published operating point is 0.363 (same identity); below 0.30 pairs are reliably different.
+function compareVerdict(c) {
+  if (c >= STRONG_THRESHOLD) return 'same face (strong)';
+  if (c >= MATCH_THRESHOLD) return 'same face';
+  if (c < 0.30) return 'different people';
+  return 'inconclusive';
+}
+
+async function compareCmd(files, o) {
+  if (files.length < 2) throw new Error('Usage: counterlure compare IMAGE IMAGE [IMAGE...] [--json]');
+  if (files.length > 12) throw new Error('Compare at most 12 photos at a time.');
+  await ensureModels(dirs.models, {
+    log: say,
+    consent: async (missing) => {
+      say(missingModelsText(missing, dirs.models));
+      say('  Fetch them with: counterlure models --download');
+      return false;
+    },
+  });
+  const photos = [];
+  for (const f of files) {
+    const { faces } = await facesIn(f);
+    if (!faces.length) throw new Error(`No face found in ${f}. Use a clearer, front-facing photo.`);
+    photos.push({ file: f, faces: faces.length, vec: faces[0].embedding });
+  }
+  const pairs = [];
+  for (let i = 0; i < photos.length; i++) {
+    for (let j = i + 1; j < photos.length; j++) {
+      const c = Math.round(cosine(photos[i].vec, photos[j].vec) * 1000) / 1000;
+      pairs.push({ a: photos[i].file, b: photos[j].file, cosine: c, verdict: compareVerdict(c) });
+    }
+  }
+  if (o.json) return out(JSON.stringify({ model: MODEL_VERSION, thresholds: { same: MATCH_THRESHOLD, strong: STRONG_THRESHOLD, different_below: 0.30 }, photos: photos.map(({ file, faces }) => ({ file, faces })), pairs }));
+  for (const p of photos) if (p.faces > 1) say(`${p.file}: ${p.faces} faces; compared the largest.`);
+  for (const p of pairs) out(`  ${p.cosine.toFixed(3)}  ${p.verdict.padEnd(18)} ${p.a}  ~  ${p.b}`);
+  out('\nComputed on this machine; nothing was sent. A similarity score is a lead, not an identification:\nlighting, age and angle move it, and look-alikes exist.');
 }
 
 // The Agent Exchange takes face fingerprints, never photos. Offline unless a code is asked for.
@@ -1051,13 +1102,29 @@ async function main() {
   if (o.help || !cmd) return process.stdout.write(HELP);
 
   if (cmd === 'inspect') {
-    const dir = rest[0] || '.';
-    const r = inspectDir(dir);
+    const target = rest[0] || '.';
+    const gh = parseGitHub(target);
+    let r;
+    if (gh) {
+      // GitHub sees the request; Tor keeps your address out of it. The archive never touches disk.
+      const proxy = o.direct ? resolveProxy(o.proxy) : (o.proxy ? resolveProxy(o.proxy) : await findTor());
+      if (!proxy && !o.direct) throw new Error('Tor is not running, so the repository cannot be fetched privately. Start Tor Browser or the tor service, or add --direct to fetch it from your own address.');
+      say(`fetching ${gh.owner}/${gh.repo}@${gh.ref} as a zip ${proxy ? 'over Tor' : 'directly'}; held in memory only`);
+      const z = readZip(await fetchGitHubZip(gh, { proxy }));
+      r = inspectEntries(z.entries, `github.com/${gh.owner}/${gh.repo}@${gh.ref}`, z);
+    } else if (/\.zip$/i.test(target) && fs.existsSync(target) && fs.statSync(target).isFile()) {
+      const z = readZip(readZipFile(target));
+      r = inspectEntries(z.entries, target, z);
+    } else {
+      r = inspectDir(target);
+    }
     if (o.json) process.stdout.write(JSON.stringify(r, null, 2) + '\n');
     else out(renderInspect(r));
     process.exitCode = r.verdict === 'do_not_run' ? 2 : r.verdict === 'review_first' ? 1 : 0;
     return;
   }
+
+  if (cmd === 'compare') return compareCmd(rest, o);
 
   if (cmd === 'key') {
     out([
