@@ -380,7 +380,7 @@ Counterlure runs unattended, enterprise included: no sales calls, demos, account
 By default the tool talks only to Counterlure's onion service:
 
 ```
-4qcqgpa4o6gc7yhqvqvdndx7jeeplsishebyxwf3667kphalxxtvfkad.onion
+3lpscb75apltmgknuhbxhmhkmf6myei43qbyz34fdgd4hxausn22said.onion
 ```
 
 The request goes from the Tor on your computer through Tor relays to Tor on our server, which hands it to a listener on 127.0.0.1 that serves nothing but this tool's API. It never touches Cloudflare, a load balancer or any public address of ours. It arrives from localhost, so there is no address of yours in it to log, store or hand over. The onion address is itself the service's public key, so no relay can impersonate us, and the OpenPGP layer works the same as on any other route.
