@@ -163,7 +163,7 @@ Each escalated alert displays its reference (`ORG-XXXX`), distinct report count,
 
 ## 4. Employee Quick-Start Guide
 
-### Installation (Node.js 22+ and Tor)
+### Installation (Node.js 24+ and Tor)
 ```bash
 git clone --branch v0.7.0 --depth 1 https://github.com/counterlure/counterlure-cli.git
 cd counterlure-cli

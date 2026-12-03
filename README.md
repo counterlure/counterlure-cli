@@ -46,16 +46,16 @@ Every request is encrypted twice, to two server keys compiled into the tool, and
 
 ## Install
 
-Node.js 22 or later.
+Node.js 24 or later (its built-in ML-KEM does the post-quantum encryption).
 
 ```bash
-git clone --branch v0.8.0 --depth 1 https://github.com/counterlure/counterlure-cli.git
+git clone --branch v0.8.1 --depth 1 https://github.com/counterlure/counterlure-cli.git
 cd counterlure-cli
 npm ci
 npm link
 ```
 
-Or from npm: `npm i -g counterlure-cli@0.8.0`. The git route lets you check the tag and the code before anything runs; npm is quicker.
+Or from npm: `npm i -g counterlure-cli@0.8.1`. The git route lets you check the tag and the code before anything runs; npm is quicker.
 
 You also need the two open face models (39 MB) from OpenCV. The tool never downloads them without asking: you can fetch them yourself first, from OpenCV's own repository, and hand them over with `counterlure models import`. See [Getting the face models](#getting-the-face-models) below.
 
@@ -433,7 +433,7 @@ Traffic that is recorded today could be decrypted later, once a quantum computer
 * **Outer:** ML-KEM-768 (NIST FIPS 203) to the server's pinned post-quantum key, then AES-256-GCM with a key from HKDF-SHA256. The reply is sealed to a one-time ML-KEM key sent with the request.
 * **Inner:** the same signed OpenPGP message as before (X25519 + Ed25519), to the pinned PGP key.
 
-Reading a recorded exchange takes breaking both X25519 and ML-KEM-768. There is no fallback to classical-only: if the server can't take a post-quantum request, the tool stops instead of sending a weaker one. ML-KEM here is [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum), pinned to an exact version; the server uses OpenSSL 3.5's native ML-KEM, and both test suites check that the two interoperate. Reply signatures are still Ed25519: a forgery would need a quantum computer at the moment of the attack, so they move when OpenPGP's post-quantum signatures ship. Servers accept 0.7 clients until 2027-03-01, then require 0.8.
+Reading a recorded exchange takes breaking both X25519 and ML-KEM-768. There is no fallback to classical-only: if the server can't take a post-quantum request, the tool stops instead of sending a weaker one. From 0.8.1 ML-KEM is Node's own (OpenSSL 3.5), the same implementation the server runs, so the tool has no third-party crypto dependency for it and needs Node 24. The tests cross-check it against an independent implementation ([`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum), a dev dependency only). Reply signatures are still Ed25519: a forgery would need a quantum computer at the moment of the attack, so they move when OpenPGP's post-quantum signatures ship. Servers accept 0.7 clients until 2027-03-01, then require 0.8.
 
 ## Verifying the server keys and onion address
 
