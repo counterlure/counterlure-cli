@@ -1,7 +1,7 @@
 {
   "name": "counterlure-cli",
-  "version": "0.7.1",
-  "description": "Screen photos against the Counterlure face watchlist and file reports from a terminal. Faces are detected locally; traffic is OpenPGP-encrypted to a pinned key.",
+  "version": "0.8.0",
+  "description": "Screen photos against the Counterlure face watchlist and file reports from a terminal. Faces are detected locally; traffic is post-quantum hybrid encrypted (ML-KEM-768 + X25519 OpenPGP) to pinned keys.",
   "type": "module",
   "license": "Apache-2.0",
   "bin": {
@@ -23,6 +23,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.7.1",
     "onnxruntime-node": "1.31.1",
     "openpgp": "6.3.3",
     "sharp": "0.35.5"

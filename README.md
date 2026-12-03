@@ -42,20 +42,20 @@ Face detection (YuNet) and face templating (SFace) run locally on open models fr
 | `compare` | nothing: it runs offline | the photos, the scores | nothing |
 | `org enroll` / `org check` / `org report` | enrollment code or anonymous device token; 128-number SFace template only | employee name, email, photo, EXIF, IP | anonymous device token hash; embedding isolated to org namespace until 3+ distinct staff match |
 
-Every request is OpenPGP-encrypted to a server key compiled into the tool and padded to a fixed size: 16 KB for control traffic, 224 KB for every report regardless of the photo. Anyone on the path (a Tor relay, or on `--direct` Cloudflare's edge and your ISP) sees that a client talked to the service and when, but not what was asked or answered, and not whether a check was a hit.
+Every request is encrypted twice, to two server keys compiled into the tool, and padded to a fixed size. The inner layer is OpenPGP (X25519); the outer layer is ML-KEM-768 (FIPS 203) + AES-256-GCM, so a recording made today stays secret even against a future quantum computer unless both are broken. Replies come back the same way, to one-time keys made for that request. Sizes: 16 KB for control traffic, 224 KB for every report regardless of the photo. Anyone on the path (a Tor relay, or on `--direct` Cloudflare's edge and your ISP) sees that a client talked to the service and when, but not what was asked or answered, and not whether a check was a hit.
 
 ## Install
 
 Node.js 22 or later.
 
 ```bash
-git clone --branch v0.7.0 --depth 1 https://github.com/counterlure/counterlure-cli.git
+git clone --branch v0.8.0 --depth 1 https://github.com/counterlure/counterlure-cli.git
 cd counterlure-cli
 npm ci
 npm link
 ```
 
-Or from npm: `npm i -g counterlure-cli@0.7.0`. The git route lets you check the tag and the code before anything runs; npm is quicker.
+Or from npm: `npm i -g counterlure-cli@0.8.0`. The git route lets you check the tag and the code before anything runs; npm is quicker.
 
 You also need the two open face models (39 MB) from OpenCV. The tool never downloads them without asking: you can fetch them yourself first, from OpenCV's own repository, and hand them over with `counterlure models import`. See [Getting the face models](#getting-the-face-models) below.
 
@@ -426,13 +426,22 @@ Not protected:
 * **The face itself, on `report`.** A face crop is personal data about the person reported. It is held encrypted, used for matching, and destroyed on withdrawal. File only on people who actually approached you.
 * **A compromised endpoint.** If your machine is compromised, nothing here helps.
 
-## Verifying the server key and onion address
+## Post-quantum encryption (0.8+)
 
-`counterlure key` prints the pinned fingerprint and the onion address. Compare it against at least two independent sources: the [CLI section of the website](https://www.counterlure.com/#cli), the key served at <https://www.counterlure.com/api/cli/key>, and the tagged release on GitHub. The tool checks the compiled-in key against the pinned fingerprint before every request.
+Traffic that is recorded today could be decrypted later, once a quantum computer can break today's key exchange ("harvest now, decrypt later"). From 0.8 every request and reply is wrapped in a hybrid envelope (`lib/pq.js`, format `clpq1`):
+
+* **Outer:** ML-KEM-768 (NIST FIPS 203) to the server's pinned post-quantum key, then AES-256-GCM with a key from HKDF-SHA256. The reply is sealed to a one-time ML-KEM key sent with the request.
+* **Inner:** the same signed OpenPGP message as before (X25519 + Ed25519), to the pinned PGP key.
+
+Reading a recorded exchange takes breaking both X25519 and ML-KEM-768. There is no fallback to classical-only: if the server can't take a post-quantum request, the tool stops instead of sending a weaker one. ML-KEM here is [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum), pinned to an exact version; the server uses OpenSSL 3.5's native ML-KEM, and both test suites check that the two interoperate. Reply signatures are still Ed25519: a forgery would need a quantum computer at the moment of the attack, so they move when OpenPGP's post-quantum signatures ship. Servers accept 0.7 clients until 2027-03-01, then require 0.8.
+
+## Verifying the server keys and onion address
+
+`counterlure key` prints the pinned PGP fingerprint, the SHA-256 of the pinned post-quantum key, and the onion address. Compare them against at least two independent sources: the [CLI section of the website](https://www.counterlure.com/#cli), the keys served at <https://www.counterlure.com/api/cli/key> and <https://www.counterlure.com/api/cli/pqkey>, and the tagged release on GitHub. The tool checks both compiled-in keys against their pins before every request.
 
 ## Testing against your own server
 
-`COUNTERLURE_URL` points the tool at another server and `COUNTERLURE_SERVER_KEY` at a file holding its public key. The tool warns on every run while either is set. `--server URL` does the same as `COUNTERLURE_URL` for one run. Plain `http://` is accepted only for `localhost` and `.onion` addresses.
+`COUNTERLURE_URL` points the tool at another server `COUNTERLURE_SERVER_KEY` at a file holding its PGP public key, and `COUNTERLURE_SERVER_PQ_KEY` at a file holding its ML-KEM-768 public key (base64). The tool warns on every run while either is set. `--server URL` does the same as `COUNTERLURE_URL` for one run. Plain `http://` is accepted only for `localhost` and `.onion` addresses.
 
 ```bash
 npm test

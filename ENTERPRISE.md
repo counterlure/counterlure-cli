@@ -48,7 +48,7 @@ Counterlure Enterprise uses a **Dual-Tier Clustering** model:
 │   [Photo NEVER leaves       (SHA-256 pinned ONNX models, local CPU)     │
 │    employee's machine]                        │                         │
 │                                               ▼                         │
-│                       OpenPGP Encrypted to Pinned Server Key            │
+│                       ML-KEM-768 + OpenPGP to Pinned Server Keys        │
 │                       + Fixed-Size Padding (16 KB request envelopes)    │
 │                       + Routed over Tor v3 Onion Service (no client IP) │
 └───────────────────────────────────────────────┬─────────────────────────┘
@@ -88,8 +88,8 @@ Counterlure Enterprise uses a **Dual-Tier Clustering** model:
 | Employee IP address | **Never** (Tor onion default) | **Never** | **Never** |
 | Face photo / image bytes | **Never** (in `org check` & `org report`) | **Never** | **Never** |
 | Photo metadata (EXIF, GPS position, device model and serial, capture time, file name) | **Never**: no image or file is sent, only numbers computed from the pixels | **Never** | **Never** |
-| 128-d face vector, model version, approach context & attestation | Yes (OpenPGP encrypted, 16 KB padded) | Yes (isolated to org until threshold) | **Never** |
-| Anonymous random device token | Yes (OpenPGP encrypted) | SHA-256 hash + enrollment/last-seen day | **Never** (aggregate count only) |
+| 128-d face vector, model version, approach context & attestation | Yes (ML-KEM-768 + OpenPGP hybrid, 16 KB padded) | Yes (isolated to org until threshold) | **Never** |
+| Anonymous random device token | Yes (ML-KEM-768 + OpenPGP hybrid) | SHA-256 hash + enrollment/last-seen day | **Never** (aggregate count only) |
 | Single / uncorroborated report (1–2 staff) | Vector + context + token | Private org namespace | **Never** |
 | Corroborated campaign (3+ distinct staff) | — | Counterlure reviewer decides on wider pool | **Case ref (`ORG-XXXX`), count, severity, dates only** |
 
@@ -323,7 +323,7 @@ counterlure org leave
 >
 > **How your privacy is enforced in code:**
 > - **No employee identity:** The CLI never asks for your name, corporate email, or SSO login.
-> - **No photo uploads:** Photos stay on your machine. Only a 128-number mathematical face vector is transmitted, encrypted with OpenPGP over Tor.
+> - **No photo uploads:** Photos stay on your machine. Only a 128-number mathematical face vector is transmitted, encrypted with post-quantum hybrid encryption (ML-KEM-768 + OpenPGP) over Tor.
 > - **No single-report visibility:** Security never sees single reports, photos, or who used the tool. Security is notified only if **3 or more distinct colleagues** independently report the same face — and you receive a private alert in `counterlure org inbox` so you can decide whether to contact Security.
 >
 > **Setup:**
@@ -343,6 +343,6 @@ Your AppSec team can audit the entire client in under 20 minutes before approvin
 | `bin/counterlure.js` | `orgReportCmd` and `orgCheckCmd` transmit **only** `face.embedding` (128 floats) — never raw image buffers, filenames, usernames, or environment variables. Local credential `org.json` is written `0600` and bound to the pinned server key fingerprint. |
 | `lib/faceprint.js` | Local YuNet + SFace ONNX inference; SHA-256 hashes of model weights are hardcoded and verified before loading. |
 | `lib/models.js` | Model downloads only follow redirects to GitHub and delete any file failing SHA-256 verification. |
-| `lib/proto.js` | End-to-end OpenPGP encryption to `SERVER_FINGERPRINT` (`lib/server-key.js`), single-use nonces, and 4 KB fixed-size payload padding. |
+| `lib/proto.js` | End-to-end hybrid encryption: ML-KEM-768 to `SERVER_PQ_KEY` (`lib/pq.js`) around OpenPGP to `SERVER_FINGERPRINT` (`lib/server-key.js`), single-use nonces, and 4 KB fixed-size payload padding. |
 | `lib/route.js` | Defaults strictly to Counterlure's Tor v3 `.onion` service; never silently falls back to clearnet. |
 | `test/*.test.js` | Run `npm test` locally to verify all 24 transport, padding, format, and Tor isolation tests. |

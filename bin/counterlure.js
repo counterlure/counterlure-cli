@@ -20,7 +20,7 @@ import { ensureModels, importModels, modelStatus, missingModelsText, findLocalMo
 import { REPORT_PAD, Refused, call, serverFingerprint } from '../lib/proto.js';
 import { DEFAULT_BITS, MAX_BITS } from '../lib/pow.js';
 import { faceCrop } from '../lib/crop.js';
-import { SERVER_FINGERPRINT } from '../lib/server-key.js';
+import { SERVER_FINGERPRINT, SERVER_PQ_SHA256 } from '../lib/server-key.js';
 import { ONION, SITE, resolveRoute } from '../lib/route.js';
 import { out, say } from '../lib/term.js';
 import { inspectDir, inspectEntries, renderInspect } from '../lib/inspect.js';
@@ -1130,9 +1130,11 @@ async function main() {
     out([
       'Pinned Counterlure CLI key fingerprint:',
       `  ${SERVER_FINGERPRINT.toUpperCase().replace(/(.{4})/g, '$1 ').trim()}`,
+      'Pinned post-quantum key (ML-KEM-768), SHA-256:',
+      `  ${SERVER_PQ_SHA256}`,
       'Onion service this tool talks to by default:',
       `  ${new URL(ONION).hostname}`,
-      `Verify both against ${SITE}/#cli and ${SITE}/api/cli/key`,
+      `Verify them against ${SITE}/#cli, ${SITE}/api/cli/key and ${SITE}/api/cli/pqkey`,
     ].join('\n'));
     return;
   }

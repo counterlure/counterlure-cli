@@ -9,17 +9,19 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import * as openpgp from 'openpgp';
+import { PQ_CONTENT_TYPE, keygen as pqKeygen, open as pqOpen, seal as pqSeal } from '../lib/pq.js';
 
 const execFileAsync = promisify(execFile);
 const BIN = fileURLToPath(new URL('../bin/counterlure.js', import.meta.url));
 
-let tmpDir, keyFile, srvKey, srvFp, server, port, calls = [], handler;
+let tmpDir, keyFile, pqKeyFile, srvPq, srvKey, srvFp, server, port, calls = [], handler;
 
 async function runCli(args, { home, stdin, env = {} } = {}) {
   const childEnv = {
     ...process.env,
     COUNTERLURE_HOME: home,
     COUNTERLURE_SERVER_KEY: keyFile,
+    COUNTERLURE_SERVER_PQ_KEY: pqKeyFile,
     ...env,
   };
   return new Promise((resolve) => {
@@ -51,13 +53,16 @@ before(async () => {
   srvFp = srvKey.getFingerprint().toLowerCase();
   keyFile = path.join(tmpDir, 'server.asc');
   fs.writeFileSync(keyFile, gen.publicKey.armor());
+  srvPq = pqKeygen();
+  pqKeyFile = path.join(tmpDir, 'server.pq');
+  fs.writeFileSync(pqKeyFile, Buffer.from(srvPq.publicKey).toString('base64'));
 
   server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks).toString('utf8');
     const { data } = await openpgp.decrypt({
-      message: await openpgp.readMessage({ armoredMessage: body }),
+      message: await openpgp.readMessage({ binaryMessage: pqOpen(srvPq.secretKey, body, 'request') }),
       decryptionKeys: srvKey,
     });
     const msg = JSON.parse(data);
@@ -69,9 +74,9 @@ before(async () => {
       message: await openpgp.createMessage({ text: JSON.stringify(reply) }),
       signingKeys: srvKey, format: 'object',
     });
-    const armored = await openpgp.encrypt({ message: signed, encryptionKeys: replyKey });
-    res.writeHead(200, { 'content-type': 'application/pgp-encrypted' });
-    res.end(armored);
+    const inner = await openpgp.encrypt({ message: signed, encryptionKeys: replyKey, format: 'binary' });
+    res.writeHead(200, { 'content-type': PQ_CONTENT_TYPE });
+    res.end(pqSeal(new Uint8Array(Buffer.from(msg.replyPq, 'base64')), inner, 'reply'));
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   port = server.address().port;
@@ -129,7 +134,7 @@ test('C3: org leave calls server org_leave before removing local file, and keeps
   // Unreachable server: local file must be kept
   const badRes = await new Promise((resolve) => {
     const p = execFile(process.execPath, [BIN, '--server', 'http://127.0.0.1:1', 'org', 'leave'], {
-      env: { ...process.env, COUNTERLURE_HOME: home, COUNTERLURE_SERVER_KEY: keyFile },
+      env: { ...process.env, COUNTERLURE_HOME: home, COUNTERLURE_SERVER_KEY: keyFile, COUNTERLURE_SERVER_PQ_KEY: pqKeyFile },
     }, (err, stdout, stderr) => resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }));
     p.stdin.end();
   });

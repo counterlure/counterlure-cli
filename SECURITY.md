@@ -23,6 +23,7 @@ Out of scope: other members' accounts, automated scanning of the website, volume
 Before each tagged release:
 
 * The server key fingerprint in `lib/server-key.js` matches https://www.counterlure.com/api/cli/key and the website's CLI section.
+* `SERVER_PQ_SHA256` in `lib/server-key.js` matches the `sha256` at https://www.counterlure.com/api/cli/pqkey and the website's CLI section.
 * The onion address in `lib/route.js` matches the website's CLI section, and the service answers on it.
 * The model hashes in `lib/faceprint.js` match OpenCV's published files, and `lib/faceprint.js` is identical to the server's copy, so local templates match what the service indexes.
 * Dependencies are pinned to exact versions and `package-lock.json` is committed. CI installs with `--ignore-scripts`.
