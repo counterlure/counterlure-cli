@@ -28,6 +28,6 @@
     "sharp": "0.35.5"
   },
   "devDependencies": {
-    "@noble/post-quantum": "0.7.1"
+    "@noble/post-quantum": "0.8.0"
   }
 }
